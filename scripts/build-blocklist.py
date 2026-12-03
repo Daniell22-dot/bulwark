@@ -10,6 +10,7 @@ import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from typing import Dict, List, Optional, Set, Tuple, Any
 
 UA = "BulwarkThreatIntel/2.1 (+https://bulwark.co.ke)"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -28,41 +29,41 @@ FEEDS = [
 ]
 
 
-def fetch(url, headers=None):
+def fetch(url: str, headers: Dict[str, str] = {}) -> str:
     last = None
     for attempt in range(4):
         try:
-            req = urllib.request.Request(url, headers=headers or {"User-Agent": UA})
+            req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=60) as resp:
                 return resp.read().decode("utf-8", errors="replace")
-        except Exception as ex:
+        except Exception as ex:  # type: ignore
             last = ex
             time.sleep(2 * (attempt + 1))
     raise last
 
 
-def netmask_to_prefix(mask):
+def netmask_to_prefix(mask: Any) -> Optional[int]:
     try:
         return ipaddress.IPv4Network("0.0.0.0/" + mask).prefixlen
     except Exception:
         return None
 
 
-def clean_network(value):
+def clean_network(value: Any) -> Optional[str]:
     try:
         return str(ipaddress.ip_network(value.strip(), strict=False))
     except ValueError:
         return None
 
 
-def clean_ip(value):
+def clean_ip(value: Any) -> Optional[str]:
     try:
         return str(ipaddress.ip_address(value.strip()))
     except ValueError:
         return None
 
 
-def host_from_url(value):
+def host_from_url(value: Any) -> Optional[str]:
     if not re.match(r"^https?://", value, re.I):
         return None
     try:
@@ -76,7 +77,7 @@ def host_from_url(value):
     return host.lower()
 
 
-def parse_netset(text):
+def parse_netset(text: Any) -> List[str]:
     out = []
     for line in text.splitlines():
         line = line.strip()
@@ -88,7 +89,7 @@ def parse_netset(text):
     return out
 
 
-def parse_dshield(text):
+def parse_dshield(text: Any) -> List[str]:
     out = []
     for raw in text.splitlines():
         line = raw.strip()
@@ -111,7 +112,7 @@ def parse_dshield(text):
     return out
 
 
-def parse_plain_ips(text):
+def parse_plain_ips(text: Any) -> List[str]:
     out = []
     for line in text.splitlines():
         line = line.strip()
@@ -123,7 +124,7 @@ def parse_plain_ips(text):
     return out
 
 
-def parse_drop(text):
+def parse_drop(text: Any) -> List[str]:
     out = []
     for line in text.splitlines():
         value = line.split(";", 1)[0].strip()
@@ -135,7 +136,7 @@ def parse_drop(text):
     return out
 
 
-def parse_url_hosts(text):
+def parse_url_hosts(text: Any) -> List[str]:
     out = set()
     for line in text.splitlines():
         host = host_from_url(line.strip())
@@ -144,7 +145,7 @@ def parse_url_hosts(text):
     return sorted(out)
 
 
-def parse_urlhaus_csv(text):
+def parse_urlhaus_csv(text: Any) -> List[str]:
     out = set()
     rows = csv.reader(text.splitlines())
     headers = next(rows, [])
@@ -161,7 +162,7 @@ def parse_urlhaus_csv(text):
     return sorted(out)
 
 
-def parse_otx(text):
+def parse_otx(text: Any) -> Dict[str, List[str]]:
     data = json.loads(text)
     nets = set()
     domains = set()
@@ -195,7 +196,7 @@ PARSERS = {
 }
 
 
-def load_previous():
+def load_previous() -> Dict[str, Any]:
     try:
         with open(OUT, encoding="utf-8") as fh:
             previous = json.load(fh)
@@ -204,14 +205,14 @@ def load_previous():
         return {}
 
 
-def previous_entries(previous, key, name):
+def previous_entries(previous: Dict[str, Any], key: str, name: str) -> List:
     bucket = previous.get(key, {})
     if isinstance(bucket, dict):
         return bucket.get(name, [])
     return []
 
 
-def main():
+def main() -> None:
     previous = load_previous()
     nets = {}
     domains = {}
@@ -245,13 +246,14 @@ def main():
                 parsed = []
 
         if kind == "otx":
+            assert isinstance(parsed, dict), "parsed should be dict for otx"
             net_values = parsed.get("nets", [])
             domain_values = parsed.get("domains", [])
         elif kind in ("url_hosts", "urlhaus_csv"):
             net_values = []
-            domain_values = parsed
+            domain_values = parsed  # type: ignore[union-attr]
         else:
-            net_values = parsed
+            net_values = parsed  # type: ignore[union-attr]
             domain_values = []
 
         if net_values:
