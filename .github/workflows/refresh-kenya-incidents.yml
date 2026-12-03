@@ -28,6 +28,90 @@ jobs:
           ACLED_EMAIL: ${{ secrets.ACLED_EMAIL }}
         run: python scripts/build-kenya-incidents.py
 
+      - name: Fetch ACLED data (if credentials configured)
+        env:
+          ACLED_KEY: ${{ secrets.ACLED_KEY }}
+          ACLED_EMAIL: ${{ secrets.ACLED_EMAIL }}
+        run: |
+          python - <<'PY'
+          import os
+          import json
+          import httpx
+          from datetime import datetime, timezone
+          
+          acled_key = os.environ.get('ACLED_KEY', '').strip()
+          acled_email = os.environ.get('ACLED_EMAIL', '').strip()
+          
+          if not acled_key or not acled_email:
+            print("SKIP ACLED: ACLED_KEY and ACLED_EMAIL not configured")
+          else:
+            # Step 1: Fetch OAuth token
+            token_data = {
+                'username': acled_key,
+                'password': acled_email,
+                'grant_type': 'password',
+                'client_id': 'acled',
+                'scope': 'authenticated',
+            }
+            try:
+                with httpx.Client(timeout=30) as client:
+                    response = client.post('https://acleddata.com/oauth/token', data=token_data)
+                    if response.status_code == 200:
+                        tokens = response.json()
+                        access_token = tokens['access_token']
+                        refresh_token = tokens.get('refresh_token', '')
+                        expires_in = tokens.get('expires_in', 86400)
+                        print(f"ACLED OAuth successful: expires in {expires_in}s")
+                    else:
+                        print(f"ACLED OAuth failed: {response.status_code} {response.text}")
+                        exit(1)
+            except Exception as e:
+                print(f"ACLED OAuth error: {e}")
+                exit(1)
+            
+            # Step 2: Make ACLED API call for Kenya-related data
+            try:
+                with httpx.Client(timeout=120) as client:
+                    # Filter for Africa/Kenya events
+                    params = {
+                        '_format': 'json',
+                        'limit': '5000',
+                        'country': 'Kenya',
+                    }
+                    headers = {'Authorization': f'Bearer {access_token}'}
+                    response = client.get('https://acleddata.com/api/acled/read', params=params, headers=headers)
+                    if response.status_code == 200:
+                        acled_data = response.json()
+                        # Get existing Kenya incident data
+                        try:
+                            with open('data/kenya_incidents.json', encoding='utf-8') as f:
+                                existing = json.load(f)
+                        except (FileNotFoundError, json.JSONDecodeError):
+                            existing = {}
+                        
+                        # Merge ACLED events with GDELT events
+                        acled_events = acled_data.get('data', [])
+                        existing_events = existing.get('events', [])
+                        
+                        # Add ACLED events with source tag
+                        for event in acled_events:
+                            event['_source'] = 'ACLED'
+                            existing_events.append(event)
+                        
+                        existing['events'] = existing_events
+                        existing['generatedUtc'] = datetime.now(timezone.utc).isoformat()
+                        existing['event_count'] = len(existing_events)
+                        
+                        with open('data/kenya_incidents.json', 'w', encoding='utf-8') as f:
+                            json.dump(existing, f, indent=2, ensure_ascii=False)
+                        
+                        print(f"ACLED data merged: {len(acled_events)} ACLED events added to {len(existing_events)} total events")
+                    else:
+                        print(f"ACLED API failed: {response.status_code} {response.text}")
+            except Exception as e:
+                print(f"ACLED API error: {e}")
+          PY
+      
       - name: Check data freshness
         run: |
           python - <<'PY'
