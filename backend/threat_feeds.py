@@ -9,6 +9,38 @@ from typing import List, Dict, Set, Optional
 from dataclasses import dataclass
 import httpx
 
+
+# ─── Circuit Breaker ───
+class CircuitBreaker:
+    """Simple circuit breaker pattern to avoid repeated failed API calls."""
+    def __init__(self, failure_threshold: int = 5, recovery_timeout: int = 300):
+        self.failure_threshold = failure_threshold
+        self.recovery_timeout = recovery_timeout
+        self.failures = 0
+        self.last_failure_time: Optional[float] = None
+        self.state = "closed"  # closed, open, half-open
+    
+    def record_failure(self):
+        self.failures += 1
+        self.last_failure_time = datetime.now(timezone.utc).timestamp()
+        if self.failures >= self.failure_threshold:
+            self.state = "open"
+    
+    def record_success(self):
+        self.failures = 0
+        self.state = "closed"
+    
+    def can_execute(self) -> bool:
+        if self.state == "closed":
+            return True
+        if self.state == "open":
+            if datetime.now(timezone.utc).timestamp() - self.last_failure_time > self.recovery_timeout:
+                self.state = "half-open"
+                return True
+            return False
+        return True
+
+
 # ─── Threat Feed Sources ───
 FEEDS = {
     "firehol_level1": {
@@ -166,6 +198,9 @@ class ThreatFeedIngestor:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.db_path = data_dir / "threat_intel.db"
         self._init_db()
+        self.circuit_breakers: Dict[str, CircuitBreaker] = {
+            name: CircuitBreaker() for name in FEEDS
+        }
     
     def _init_db(self):
         with sqlite3.connect(self.db_path) as conn:
@@ -185,12 +220,16 @@ class ThreatFeedIngestor:
         results = {}
         async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
             for name, cfg in FEEDS.items():
+                if not self.circuit_breakers[name].can_execute():
+                    print(f"SKIP {name}: circuit breaker open")
+                    continue
                 try:
                     resp = await client.get(cfg["url"])
                     resp.raise_for_status()
                     parser = PARSERS.get(cfg["type"])
                     if parser:
                         ips = set(parser(resp.text))
+                        self.circuit_breakers[name].record_success()
                         results[name] = ThreatIntel(
                             feed_name=name,
                             ips=ips,
@@ -203,8 +242,10 @@ class ThreatFeedIngestor:
                         print(f"OK {name}: {len(ips)} IPs")
                     else:
                         print(f"FAIL {name}: no parser for type {cfg['type']}")
+                        self.circuit_breakers[name].record_failure()
                 except Exception as e:
                     print(f"FAIL {name}: {e}")
+                    self.circuit_breakers[name].record_failure()
         return results
     
     def merge_and_store(self, results: Dict[str, ThreatIntel]) -> Dict:
