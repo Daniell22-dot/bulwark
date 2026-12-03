@@ -24,10 +24,44 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
       
-      - name: Set up Python
+- name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
+      - name: Check data freshness
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from datetime import datetime, timezone, timedelta
+          
+          max_age_hours = 24
+          cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
+          
+          databases = ["data/threat_intel.db", "data/telemetry.db"]
+          
+          for db in databases:
+              if not os.path.exists(db):
+                  print(f"SKIP {db}: file not found")
+                  continue
+              try:
+                  import sqlite3
+                  conn = sqlite3.connect(db)
+                  cursor = conn.execute("SELECT MAX(last_seen) FROM threat_ips")
+                  row = cursor.fetchone()
+                  last_seen = row[0] if row else None
+                  if last_seen:
+                      ts = datetime.fromisoformat(last_seen.replace("Z", "+00:00"))
+                      if ts < cutoff:
+                          print(f"FAIL {db}: data older than {max_age_hours} hours (last seen at {last_seen})")
+                          exit(1)
+                      else:
+                          print(f"OK {db}: data fresh (last seen at {last_seen})")
+                  conn.close()
+              except Exception as e:
+                  print(f"WARN {db}: could not check freshness: {e}")
+          PY
       
       - name: Run fleet consensus
         run: |

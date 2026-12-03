@@ -28,6 +28,28 @@ jobs:
           ACLED_EMAIL: ${{ secrets.ACLED_EMAIL }}
         run: python scripts/build-kenya-incidents.py
 
+      - name: Check data freshness
+        run: |
+          python - <<'PY'
+          import json
+          from datetime import datetime, timezone, timedelta
+          
+          max_age_hours = 24
+          cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
+          
+          try:
+              with open("data/kenya_incidents.json", encoding="utf-8") as fh:
+                  data = json.load(fh)
+              generated = datetime.fromisoformat(data.get("generatedUtc", "").replace("Z", "+00:00"))
+              if generated < cutoff:
+                  print(f"FAIL kenya_incidents.json: data older than {max_age_hours} hours (generated at {data.get('generatedUtc')})")
+                  exit(1)
+              else:
+                  print(f"OK kenya_incidents.json: data fresh (generated at {data.get('generatedUtc')})")
+          except Exception as e:
+              print(f"WARN: could not check freshness: {e}")
+          PY
+
       - name: Commit if changed
         run: |
           git config user.name  "github-actions[bot]"
