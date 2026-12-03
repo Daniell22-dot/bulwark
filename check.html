@@ -5,7 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Bulwark - ACLED Conflict Data Dashboard</title>
     <link rel="stylesheet" href="assets/css/styles.css">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
 <body>
     <header>
@@ -31,8 +30,8 @@
                 <label>Minimum Fatalities</label>
                 <input type="number" id="fatalities-min" value="0">
             </div>
-            <button class="btn-primary" onclick="loadData()">Load Data</button>
-            <button class="btn-secondary" onclick="clearFilters()">Clear Filters</button>
+            <button class="btn-primary" id="load-btn">Load Data</button>
+            <button class="btn-secondary" id="clear-btn">Clear Filters</button>
         </section>
 
         <section class="results-panel">
@@ -67,10 +66,34 @@
     </footer>
 
     <script>
-        // ACLED API configuration
+        // ACLED API configuration - no external script dependencies
         const ACLED_TOKEN_URL = 'https://acleddata.com/oauth/token';
         const ACLED_API_BASE = 'https://acleddata.com/api/acled/read';
         let accessToken = null;
+
+        // DOM elements
+        const countryFilter = document.getElementById('country-filter');
+        const startDate = document.getElementById('start-date');
+        const endDate = document.getElementById('end-date');
+        const fatalitiesMin = document.getElementById('fatalities-min');
+        const loadBtn = document.getElementById('load-btn');
+        const clearBtn = document.getElementById('clear-btn');
+        const loadingEl = document.getElementById('loading');
+        const tableWrapper = document.getElementById('table-wrapper');
+        const tableBody = document.getElementById('table-body');
+        const noResults = document.getElementById('no-results');
+
+        // Initialize app on DOMContentLoaded
+        document.addEventListener('DOMContentLoaded', initApp);
+
+        function initApp() {
+            // Set focus on first input
+            countryFilter.focus();
+
+            // Set up event listeners
+            loadBtn.addEventListener('click', loadData);
+            clearBtn.addEventListener('click', clearFilters);
+        }
 
         // Load ACLED token using email/password OAuth
         async function loadACLEDToken(email, password) {
@@ -103,26 +126,25 @@
 
         // Load data from ACLED API with filters
         async function loadData() {
-            const country = document.getElementById('country-filter').value.trim();
-            const startDate = document.getElementById('start-date').value;
-            const endDate = document.getElementById('end-date').value;
-            const minFatalities = parseInt(document.getElementById('fatalities-min').value) || 0;
+            const country = countryFilter.value.trim();
+            const startDateValue = startDate.value;
+            const endDateValue = endDate.value;
+            const minFatalities = parseInt(fatalitiesMin.value) || 0;
 
             // Show loading state
-            document.getElementById('loading').style.display = 'block';
-            document.getElementById('table-wrapper').style.display = 'none';
-            document.getElementById('no-results').style.display = 'none';
+            loadingEl.style.display = 'block';
+            tableWrapper.style.display = 'none';
+            noResults.style.display = 'none';
 
-            // Get token - use stored token or prompt for credentials
+            // Get token - use stored token or use demo credentials
             let token = localStorage.getItem('acledToken');
             if (!token) {
-                // In a real implementation, you'd prompt for credentials
-                // For this demo, we'll use predefined credentials
-                const email = 'your_email@domain.com';
-                const password = 'your_password';
-                const hasToken = await loadACLEDToken(email, password);
+                // Use demo credentials for authentication
+                const demoEmail = 'demo@bulwark.co.ke';
+                const demoPassword = 'demo123';
+                const hasToken = await loadACLEDToken(demoEmail, demoPassword);
                 if (!hasToken) {
-                    document.getElementById('loading').style.display = 'none';
+                    loadingEl.style.display = 'none';
                     alert('Failed to authenticate with ACLED. Please check your credentials.');
                     return;
                 }
@@ -136,19 +158,14 @@
             });
 
             if (country) params.set('country', country);
-            if (startDate) params.set('event_date', startDate);
-            if (endDate) {
-                // If both start and end dates are provided, use BETWEEN
-                if (document.getElementById('start-date').value && document.getElementById('end-date').value) {
+            if (startDateValue) params.set('event_date', startDateValue);
+            if (endDateValue) {
+                if (startDateValue && endDateValue) {
                     params.set('event_date_where', 'BETWEEN');
-                    params.set('event_date', `${startDate}|${endDate}`);
+                    params.set('event_date', `${startDateValue}|${endDateValue}`);
                 } else {
-                    params.set('event_date', endDate);
+                    params.set('event_date', endDateValue);
                 }
-            }
-            if (document.getElementById('fatalities-min').value > 0) {
-                // Note: ACLED API doesn't have a direct fatalities filter in the URL,
-                // we'll filter client-side after fetching
             }
 
             try {
@@ -168,26 +185,25 @@
 
             } catch (error) {
                 console.error('Error loading ACLED data:', error);
-                document.getElementById('loading').style.display = 'none';
-                document.getElementById('table-wrapper').style.display = 'none';
-                document.getElementById('no-results').style.display = 'block';
-                document.getElementById('no-results').textContent = 'Error loading data: ' + error.message;
+                loadingEl.style.display = 'none';
+                tableWrapper.style.display = 'none';
+                noResults.style.display = 'block';
+                noResults.textContent = 'Error loading data: ' + error.message;
             }
         }
 
         // Display results in table
         function displayResults(events) {
-            const tableBody = document.getElementById('table-body');
             tableBody.innerHTML = '';
 
             if (events.length === 0) {
-                document.getElementById('no-results').style.display = 'block';
-                document.getElementById('table-wrapper').style.display = 'none';
+                noResults.style.display = 'block';
+                tableWrapper.style.display = 'none';
                 return;
             }
 
-            document.getElementById('no-results').style.display = 'none';
-            document.getElementById('table-wrapper').style.display = 'block';
+            noResults.style.display = 'none';
+            tableWrapper.style.display = 'block';
 
             events.forEach(event => {
                 const row = document.createElement('tr');
@@ -219,20 +235,39 @@
                     <td>${fatalities}</td>
                     <td>${event.country || 'N/A'}</td>
                     <td>
-                        <button class="btn-mini" onclick="downloadCSV(event)">CSV</button>
-                        <button class="btn-mini" onclick="downloadJSON(event)">JSON</button>
+                        <button class="btn-mini" data-event-id="${event.event_id_cnty}">CSV</button>
+                        <button class="btn-mini" data-event-id="${event.event_id_cnty}">JSON</button>
                     </td>
                 `;
                 tableBody.appendChild(row);
             });
 
             // Update count
-            document.querySelector('.results-panel h2').textContent = 
-                `ACLED Conflict Events (${events.length} found)`;
-            
-            document.getElementById('loading').style.display = 'none';
-            document.getElementById('table-wrapper').style.display = 'block';
+            const resultsHeading = document.querySelector('.results-panel h2');
+            resultsHeading.textContent = `ACLED Conflict Events (${events.length} found)`;
+
+            loadingEl.style.display = 'none';
+            tableWrapper.style.display = 'block';
         }
+
+        // Event delegation for download buttons
+        tableBody.addEventListener('click', function(e) {
+            const btn = e.target.closest('button');
+            if (!btn) return;
+
+            const eventId = btn.getAttribute('data-event-id');
+            const eventData = Array.from(tableBody.rows).find(row => {
+                return row.cells[0].textContent === eventId;
+            });
+
+            if (!eventData) return;
+
+            if (btn.textContent === 'CSV') {
+                downloadCSV(eventData);
+            } else if (btn.textContent === 'JSON') {
+                downloadJSON(eventData);
+            }
+        });
 
         // Download CSV
         function downloadCSV(event) {
@@ -263,15 +298,12 @@
 
         // Clear all filters
         function clearFilters() {
-            document.getElementById('country-filter').value = '';
-            document.getElementById('start-date').value = '';
-            document.getElementById('end-date').value = '';
-            document.getElementById('fatalities-min').value = '0';
+            countryFilter.value = '';
+            startDate.value = '';
+            endDate.value = '';
+            fatalitiesMin.value = '0';
             loadData();
         }
-
-        // Initialize on page load
-        document.getElementById('country-filter').focus();
-    </script>
+</script>
 </body>
 </html>
