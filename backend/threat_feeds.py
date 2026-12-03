@@ -5,7 +5,7 @@ import hashlib
 import ipaddress
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from typing import List, Dict, Set, Optional
+from typing import Any, List, Dict, Set, Optional
 from dataclasses import dataclass
 import httpx
 
@@ -39,6 +39,65 @@ class CircuitBreaker:
                 return True
             return False
         return True
+
+
+# ─── ACLED OAuth ───
+ACLED_TOKEN_URL = "https://acleddata.com/oauth/token"
+ACLED_API_BASE = "https://acleddata.com/api/acled"
+
+
+def _acled_oauth(token_url: str, username: str, password: str) -> Optional[Dict[str, str]]:
+    """Fetch ACLED OAuth access token using password grant."""
+    try:
+        with httpx.Client(timeout=30) as client:
+            data = {
+                "username": username,
+                "password": password,
+                "grant_type": "password",
+                "client_id": "acled",
+                "scope": "authenticated",
+            }
+            response = client.post(token_url, data=data)
+            if response.status_code == 200:
+                token_data = response.json()
+                return {
+                    "access_token": token_data["access_token"],
+                    "refresh_token": token_data.get("refresh_token", ""),
+                    "expires_in": token_data.get("expires_in", 86400),
+                }
+    except Exception as e:
+        print(f"ACLED OAuth failed: {e}")
+    return None
+
+
+def acled_api_call(
+    access_token: str,
+    country: Optional[str] = None,
+    event_date: Optional[str] = None,
+    event_date_where: Optional[str] = None,
+    limit: int = 5000,
+    format: str = "json",
+) -> Optional[List[Dict[str, Any]]]:
+    """Make an ACLED API call with the given access token and filters."""
+    try:
+        params: Dict[str, Any] = {"_format": format, "limit": limit}
+        if country:
+            params["country"] = country
+        if event_date:
+            params["event_date"] = event_date
+        if event_date_where:
+            params["event_date_where"] = event_date_where
+        
+        headers = {"Authorization": f"Bearer {access_token}"}
+        with httpx.Client(timeout=120) as client:
+            response = client.get(ACLED_API_BASE, params=params, headers=headers)
+            if response.status_code == 200:
+                return response.json().get("data", response.json())
+            else:
+                print(f"ACLED API call failed: {response.status_code} {response.text}")
+    except Exception as e:
+        print(f"ACLED API call error: {e}")
+    return None
 
 
 # ─── Threat Feed Sources ───
