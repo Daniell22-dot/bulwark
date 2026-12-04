@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-03T06:06:22.388155+00:00",
+  "generated_at": "2026-12-04T14:14:16.188320+00:00",
   "repository": "Daniell22-dot/bulwark",
   "branch": "main",
   "dependabot_alerts": 0,
@@ -9,15 +9,15 @@
   "last_repo-scan": null,
   "last_threat-feeds": {
     "conclusion": "success",
-    "createdAt": "2026-12-02T01:18:51Z"
+    "createdAt": "2026-12-04T07:32:23Z"
   },
   "last_fleet-consensus": {
-    "conclusion": "success",
-    "createdAt": "2026-12-02T03:12:08Z"
+    "conclusion": "failure",
+    "createdAt": "2026-12-03T23:45:48Z"
   },
   "last_telemetry-rollup": {
     "conclusion": "success",
-    "createdAt": "2026-12-03T00:00:28Z"
+    "createdAt": "2026-12-04T13:40:03Z"
   },
   "codeql_alerts": 0,
   "secret_alerts": 0
