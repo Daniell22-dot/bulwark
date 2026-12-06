@@ -373,11 +373,14 @@ class ThreatFeedIngestor:
                     json.dumps(data["sources"])
                 ))
         
+        # Include enough consensus entries that newly ingested indicators are
+        # visible, not just the long-lived multi-feed top 1000.
+        export_limit = int(os.environ.get("THREAT_INTEL_EXPORT_LIMIT", "5000"))
         top_consensus = dict(sorted(
             consensus.items(),
             key=lambda item: item[1]["consensus_score"],
             reverse=True
-        )[:1000])
+        )[:export_limit])
         export = {
             "generated_at": now,
             "total_ips": len(consensus),

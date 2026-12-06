@@ -2,11 +2,15 @@ name: Threat Feed Ingestion
 
 on:
   schedule:
-    - cron: '0 */6 * * *'   # every 6 hours
+    - cron: '7 */6 * * *'   # every 6 hours (off minute 0 to avoid colliding with hourly rollups)
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: threat-feeds
+  cancel-in-progress: false
 
 jobs:
   ingest:
@@ -36,9 +40,25 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/threat_intel.json || true
-          git commit -m "chore: threat feed update $(date -u +%Y-%m-%dT%H:%M)" || echo "no changes"
-          git push
+          git add data/threat_intel.json
+          if git diff --cached --quiet; then
+            echo "no changes"
+            exit 0
+          fi
+          git commit -m "chore: threat feed update $(date -u +%Y-%m-%dT%H:%M)"
+          # Other scheduled bots push to main too; retry with rebase so a
+          # concurrent push does not silently drop this run's snapshot.
+          for attempt in 1 2 3 4 5; do
+            if git push; then
+              echo "pushed on attempt $attempt"
+              exit 0
+            fi
+            echo "push failed (attempt $attempt); rebasing on origin/main and retrying"
+            git pull --rebase --autostash origin main || true
+            sleep $((attempt * 5))
+          done
+          echo "failed to push after retries"
+          exit 1
       
       - name: Upload DB as artifact (backup)
         uses: actions/upload-artifact@v4
