@@ -61,6 +61,42 @@ body {
   letter-spacing: .3em; text-transform: uppercase; color: var(--txt-faint); opacity: 0; animation: pl-fade .8s ease .2s forwards; }
 @keyframes pl-fade { to { opacity: 1; } }
 
+/* ---------- animated marquee at top of page ---------- */
+.marquee-container {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 9999;
+  height: 44px; line-height: 44px; background: rgba(0,0,0,.85);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--stroke); overflow: hidden;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.marquee {
+  display: inline-block;
+  white-space: nowrap;
+  animation: marquee 30s linear infinite;
+}
+.marquee-text {
+  font-family: var(--font-mono); font-size: .78rem; letter-spacing:.25em;
+  text-transform: uppercase; color: var(--txt-dim);
+  display: inline-flex; align-items: center; gap: 40px;
+}
+.marquee-text span {
+  color: var(--neon);
+  transition: color .2s ease;
+}
+.marquee-text span:hover { color: var(--txt); }
+
+@keyframes marquee {
+  0%   { transform: translateX(100%); }
+  100% { transform: translateX(-100%); }
+}
+
+/* reduce motion */
+@media (prefers-reduced-motion: reduce) {
+  .marquee { animation: none; }
+  .marquee-text { animation: none; }
+}
+
 
 h1, h2, h3, h4 { font-family: var(--font-display); font-weight: 700; line-height: 1.05; letter-spacing: -.01em; text-transform: uppercase; }
 p  { color: var(--txt-dim); }
