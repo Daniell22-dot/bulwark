@@ -97,6 +97,9 @@ body {
   .marquee-text { animation: none; }
 }
 
+/* When marquee is present, add padding-top to body to prevent content overlap */
+body.has-marquee { padding-top: 44px; }
+
 
 h1, h2, h3, h4 { font-family: var(--font-display); font-weight: 700; line-height: 1.05; letter-spacing: -.01em; text-transform: uppercase; }
 p  { color: var(--txt-dim); }
