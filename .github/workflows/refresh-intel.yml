@@ -26,6 +26,9 @@ jobs:
           python-version: "3.12"
 
       - name: Rebuild snapshots
+        env:
+          ABUSECH_AUTH_KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
+          OTX_API_KEY: ${{ secrets.OTX_API_KEY }}
         run: |
           python scripts/build-blocklist.py
           python scripts/build-osint.py
