@@ -18,6 +18,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Validate required secrets
+        run: |
+          missing=0
+          for var in ABUSECH_AUTH_KEY OTX_API_KEY ACLED_KEY ACLED_EMAIL; do
+            val="${!var}"
+            if [ -z "$val" ]; then missing=$((missing+1)); fi
+          done
+          if [ $missing -gt 0 ]; then
+            echo "WARNING: $missing required variable(s) not configured - some feeds will be skipped"
+          else
+            echo "OK: All required secrets configured"
+          fi
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
