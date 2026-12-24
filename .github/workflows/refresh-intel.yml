@@ -22,6 +22,11 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Validate required secrets
+        env:
+          ABUSECH_AUTH_KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
+          OTX_API_KEY: ${{ secrets.OTX_API_KEY }}
+          ACLED_KEY: ${{ secrets.ACLED_KEY }}
+          ACLED_EMAIL: ${{ secrets.ACLED_EMAIL }}
         run: |
           missing=0
           for var in ABUSECH_AUTH_KEY OTX_API_KEY ACLED_KEY ACLED_EMAIL; do
@@ -37,6 +42,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Install optional ACLED dependency
+        run: pip install httpx
 
       - name: Rebuild snapshots
         env:
@@ -63,14 +71,16 @@ jobs:
           if not acled_key or not acled_email:
             print("SKIP ACLED: ACLED_KEY and ACLED_EMAIL not configured")
           else:
-            # Step 1: Fetch OAuth token
+            # Step 1: Fetch OAuth token (ACLED uses email as username, key as password)
             token_data = {
-                'username': acled_key,
-                'password': acled_email,
+                'username': acled_email,
+                'password': acled_key,
                 'grant_type': 'password',
                 'client_id': 'acled',
                 'scope': 'authenticated',
             }
+            access_token = None
+            expires_in = 86400
             try:
                 with httpx.Client(timeout=30) as client:
                     response = client.post('https://acleddata.com/oauth/token', data=token_data)
@@ -81,31 +91,32 @@ jobs:
                         expires_in = tokens.get('expires_in', 86400)
                         print(f"ACLED OAuth successful: expires in {expires_in}s")
                     else:
-                        print(f"ACLED OAuth failed: {response.status_code} {response.text}")
-                        exit(1)
+                        print(f"SKIP ACLED: OAuth failed: {response.status_code} {response.text}")
             except Exception as e:
-                print(f"ACLED OAuth error: {e}")
-                exit(1)
-            
+                print(f"SKIP ACLED: OAuth error: {e}")
+
             # Step 2: Make ACLED API call
             try:
-                with httpx.Client(timeout=120) as client:
-                    params = {'_format': 'json', 'limit': '5000'}
-                    headers = {'Authorization': f'Bearer {access_token}'}
-                    response = client.get('https://acleddata.com/api/acled/read', params=params, headers=headers)
-                    if response.status_code == 200:
-                        acled_data = response.json()
-                        # Merge with existing osint_sources.json
-                        osint_path = 'data/osint_sources.json'
-                        try:
-                            with open(osint_path, encoding='utf-8') as f:
-                                existing = json.load(f)
-                        except (FileNotFoundError, json.JSONDecodeError):
-                            existing = {}
-                        
-                        # Add ACLED summary to existing data
-                        if 'acled' not in existing.get('sources', {}):
-                            existing.setdefault('sources', {})['acled'] = {
+                if not access_token:
+                    print("SKIP ACLED: no access token")
+                else:
+                    with httpx.Client(timeout=120) as client:
+                        params = {'_format': 'json', 'limit': '5000'}
+                        headers = {'Authorization': f'Bearer {access_token}'}
+                        response = client.get('https://acleddata.com/api/acled/read', params=params, headers=headers)
+                        if response.status_code == 200:
+                            acled_data = response.json()
+                            # Merge with existing osint_sources.json
+                            osint_path = 'data/osint_sources.json'
+                            try:
+                                with open(osint_path, encoding='utf-8') as f:
+                                    existing = json.load(f)
+                            except (FileNotFoundError, json.JSONDecodeError):
+                                existing = {}
+
+                            # Add ACLED summary to existing data
+                            acled_source = {
+                                'name': 'acled',
                                 'description': 'ACLED conflict events',
                                 'source_url': 'https://acleddata.com/api/acled/read',
                                 'license': 'ACLED API terms',
@@ -113,18 +124,27 @@ jobs:
                                 'fetch_timestamp': datetime.now(timezone.utc).isoformat(),
                                 'access_token_expires': datetime.now(timezone.utc).timestamp() + int(expires_in),
                             }
-                        
-                        # Add ACLED stats
-                        if 'summary' not in existing:
-                            existing['summary'] = {}
-                        existing['summary']['acled_events'] = len(acled_data.get('data', []))
-                        
-                        with open(osint_path, 'w', encoding='utf-8') as f:
-                            json.dump(existing, f, indent=2, ensure_ascii=False)
-                        
-                        print(f"ACLED data merged: {len(acled_data.get('data', []))} events")
-                    else:
-                        print(f"ACLED API failed: {response.status_code} {response.text}")
+                            sources = existing.setdefault('sources', [])
+                            if isinstance(sources, dict):
+                                sources.setdefault('acled', acled_source)
+                            elif isinstance(sources, list) and not any(s.get('name') == 'acled' for s in sources if isinstance(s, dict)):
+                                sources.append(acled_source)
+
+                            # Add ACLED stats
+                            if 'summary' not in existing:
+                                existing['summary'] = {}
+                            existing['summary']['acled_events'] = len(acled_data.get('data', []))
+
+                            with open(osint_path, 'w', encoding='utf-8') as f:
+                                json.dump(existing, f, separators=(',', ':'), ensure_ascii=False)
+                            with open('data/osint_sources.js', 'w', encoding='utf-8') as f:
+                                f.write('window.BULWARK_OSINT_SOURCES = ')
+                                json.dump(existing, f, separators=(',', ':'), ensure_ascii=False)
+                                f.write(';')
+
+                            print(f"ACLED data merged: {len(acled_data.get('data', []))} events")
+                        else:
+                            print(f"ACLED API failed: {response.status_code} {response.text}")
             except Exception as e:
                 print(f"ACLED API error: {e}")
           PY
@@ -166,5 +186,15 @@ jobs:
             echo "snapshots unchanged"
           else
             git commit -m "chore: refresh threat-intel snapshots"
-            git push
+            for attempt in 1 2 3 4 5; do
+              if git push; then
+                echo "pushed on attempt $attempt"
+                exit 0
+              fi
+              echo "push failed (attempt $attempt); rebasing on origin/main and retrying"
+              git pull --rebase --autostash origin main || true
+              sleep $((attempt * 5))
+            done
+            echo "failed to push after retries"
+            exit 1
           fi

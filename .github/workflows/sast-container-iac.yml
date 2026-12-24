@@ -117,11 +117,10 @@ jobs:
         uses: trufflesecurity/trufflehog@main
         with:
           path: ./
-          base: main
-          head: HEAD
-          format: json
+          extra_args: --json > trufflehog-results.json
       
       - name: Upload findings
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: trufflehog-findings

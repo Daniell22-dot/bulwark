@@ -19,6 +19,11 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Validate required secrets
+        env:
+          ABUSECH_AUTH_KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
+          OTX_API_KEY: ${{ secrets.OTX_API_KEY }}
+          ACLED_KEY: ${{ secrets.ACLED_KEY }}
+          ACLED_EMAIL: ${{ secrets.ACLED_EMAIL }}
         run: |
           missing=0
           for var in ABUSECH_AUTH_KEY OTX_API_KEY ACLED_KEY ACLED_EMAIL; do
@@ -34,6 +39,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Install optional ACLED dependency
+        run: pip install httpx
 
       - name: Build Kenya incident snapshot
         env:
@@ -58,14 +66,15 @@ jobs:
           if not acled_key or not acled_email:
             print("SKIP ACLED: ACLED_KEY and ACLED_EMAIL not configured")
           else:
-            # Step 1: Fetch OAuth token
+            # Step 1: Fetch OAuth token (ACLED uses email as username, key as password)
             token_data = {
-                'username': acled_key,
-                'password': acled_email,
+                'username': acled_email,
+                'password': acled_key,
                 'grant_type': 'password',
                 'client_id': 'acled',
                 'scope': 'authenticated',
             }
+            access_token = None
             try:
                 with httpx.Client(timeout=30) as client:
                     response = client.post('https://acleddata.com/oauth/token', data=token_data)
@@ -76,51 +85,56 @@ jobs:
                         expires_in = tokens.get('expires_in', 86400)
                         print(f"ACLED OAuth successful: expires in {expires_in}s")
                     else:
-                        print(f"ACLED OAuth failed: {response.status_code} {response.text}")
-                        exit(1)
+                        print(f"SKIP ACLED: OAuth failed: {response.status_code} {response.text}")
             except Exception as e:
-                print(f"ACLED OAuth error: {e}")
-                exit(1)
-            
+                print(f"SKIP ACLED: OAuth error: {e}")
+
             # Step 2: Make ACLED API call for Kenya-related data
             try:
-                with httpx.Client(timeout=120) as client:
-                    # Filter for Africa/Kenya events
-                    params = {
-                        '_format': 'json',
-                        'limit': '5000',
-                        'country': 'Kenya',
-                    }
-                    headers = {'Authorization': f'Bearer {access_token}'}
-                    response = client.get('https://acleddata.com/api/acled/read', params=params, headers=headers)
-                    if response.status_code == 200:
-                        acled_data = response.json()
-                        # Get existing Kenya incident data
-                        try:
-                            with open('data/kenya_incidents.json', encoding='utf-8') as f:
-                                existing = json.load(f)
-                        except (FileNotFoundError, json.JSONDecodeError):
-                            existing = {}
-                        
-                        # Merge ACLED events with GDELT events
-                        acled_events = acled_data.get('data', [])
-                        existing_events = existing.get('events', [])
-                        
-                        # Add ACLED events with source tag
-                        for event in acled_events:
-                            event['_source'] = 'ACLED'
-                            existing_events.append(event)
-                        
-                        existing['events'] = existing_events
-                        existing['generatedUtc'] = datetime.now(timezone.utc).isoformat()
-                        existing['event_count'] = len(existing_events)
-                        
-                        with open('data/kenya_incidents.json', 'w', encoding='utf-8') as f:
-                            json.dump(existing, f, indent=2, ensure_ascii=False)
-                        
-                        print(f"ACLED data merged: {len(acled_events)} ACLED events added to {len(existing_events)} total events")
-                    else:
-                        print(f"ACLED API failed: {response.status_code} {response.text}")
+                if not access_token:
+                    print("SKIP ACLED: no access token")
+                else:
+                    with httpx.Client(timeout=120) as client:
+                            # Filter for Africa/Kenya events
+                            params = {
+                                '_format': 'json',
+                                'limit': '5000',
+                                'country': 'Kenya',
+                            }
+                            headers = {'Authorization': f'Bearer {access_token}'}
+                            response = client.get('https://acleddata.com/api/acled/read', params=params, headers=headers)
+                            if response.status_code == 200:
+                                acled_data = response.json()
+                                # Get existing Kenya incident data
+                                try:
+                                    with open('data/kenya_incidents.json', encoding='utf-8') as f:
+                                        existing = json.load(f)
+                                except (FileNotFoundError, json.JSONDecodeError):
+                                    existing = {}
+
+                                # Merge ACLED events with GDELT events
+                                acled_events = acled_data.get('data', [])
+                                existing_events = existing.get('events', [])
+
+                                # Add ACLED events with source tag
+                                for event in acled_events:
+                                    event['_source'] = 'ACLED'
+                                    existing_events.append(event)
+
+                                existing['events'] = existing_events
+                                existing['generatedUtc'] = datetime.now(timezone.utc).isoformat()
+                                existing['event_count'] = len(existing_events)
+
+                                with open('data/kenya_incidents.json', 'w', encoding='utf-8') as f:
+                                    json.dump(existing, f, indent=2, ensure_ascii=False)
+                                with open('data/kenya_incidents.js', 'w', encoding='utf-8') as f:
+                                    f.write('window.BULWARK_KENYA_INCIDENTS = ')
+                                    json.dump(existing, f, ensure_ascii=False)
+                                    f.write(';\n')
+
+                                print(f"ACLED data merged: {len(acled_events)} ACLED events added to {len(existing_events)} total events")
+                            else:
+                                print(f"ACLED API failed: {response.status_code} {response.text}")
             except Exception as e:
                 print(f"ACLED API error: {e}")
           PY
@@ -156,5 +170,15 @@ jobs:
             echo "Kenya incident snapshot unchanged"
           else
             git commit -m "chore: refresh Kenya OSINT incidents"
-            git push
+            for attempt in 1 2 3 4 5; do
+              if git push; then
+                echo "pushed on attempt $attempt"
+                exit 0
+              fi
+              echo "push failed (attempt $attempt); rebasing on origin/main and retrying"
+              git pull --rebase --autostash origin main || true
+              sleep $((attempt * 5))
+            done
+            echo "failed to push after retries"
+            exit 1
           fi

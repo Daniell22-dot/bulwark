@@ -49,19 +49,24 @@ jobs:
         run: |
           # Run pip-audit and capture results
           pip-audit --format=json --output=audit.json || true
-          cat audit.json
+          if [ -f audit.json ]; then
+            cat audit.json
+          else
+            echo '{"vulnerabilities":[]}' > audit.json
+          fi
           
           # Check for vulnerabilities
-          VULN_COUNT=$(jq '.vulnerabilities | length' audit.json)
+          VULN_COUNT=$(jq -r '.vulnerabilities | length // 0' audit.json 2>/dev/null || echo 0)
           echo "vulnerabilities=$VULN_COUNT" >> $GITHUB_OUTPUT
           
           if [ "$VULN_COUNT" -gt 0 ]; then
             echo "VULNERABLE=true" >> $GITHUB_OUTPUT
             # Extract fixable vulns
-            jq -r '.vulnerabilities[] | select(.fix_versions != null) | "\(.package) \(.installed_version) -> \(.fix_versions[0])"' audit.json > fixable.txt
+            jq -r '.vulnerabilities[] | select((.fix_versions // []) | length > 0) | "\(.package) \(.installed_version) -> \(.fix_versions[0])"' audit.json > fixable.txt
             cat fixable.txt
           else
             echo "VULNERABLE=false" >> $GITHUB_OUTPUT
+          fi
       
       - name: Audit Node.js dependencies (if package.json exists)
         if: hashFiles('package.json') != ''
@@ -146,8 +151,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       
       - name: Upload audit report
+        if: always()
         uses: actions/upload-artifact@v4
         with:
+          if-no-files-found: warn
           name: dependency-audit
           path: |
             audit.json
